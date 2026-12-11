@@ -723,10 +723,12 @@ aot_check_memory_overflow(AOTCompContext *comp_ctx, AOTFuncContext *func_ctx,
      * compare for both the wrap of addr + offset and the bound:
      *     addr <= (size - 1) - (offset + bytes - 1)
      * The limit is never negative, and a wrapped addr + offset only arises
-     * from an addr above it. Indirect mode keeps the general form: its
-     * constants come from a table. */
+     * from an addr above it. Indirect mode that loads its i32 constants
+     * from a table keeps the general form. */
     if (!is_target_64bit && !is_memory64 && !enable_segue
-        && comp_ctx->enable_bound_check && !comp_ctx->is_indirect_mode
+        && comp_ctx->enable_bound_check
+        && !(comp_ctx->is_indirect_mode
+             && aot_intrinsic_check_capability(comp_ctx, "i32.const"))
 #if WASM_ENABLE_SHARED_HEAP != 0
         && !comp_ctx->enable_shared_heap && !comp_ctx->enable_shared_chain
 #endif
