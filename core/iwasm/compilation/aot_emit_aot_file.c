@@ -4492,6 +4492,10 @@ aot_obj_data_create(AOTCompContext *comp_ctx)
             aot_set_last_error("llvm emit to memory buffer failed.");
             goto fail;
         }
+        if (comp_ctx->llvm_error) {
+            aot_set_last_error("llvm emit to memory buffer failed: llvm error.");
+            goto fail;
+        }
     }
 
     if (!(obj_data->binary = LLVMCreateBinary(obj_data->mem_buf, NULL, &err))) {

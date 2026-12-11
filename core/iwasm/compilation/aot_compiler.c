@@ -4322,6 +4322,10 @@ aot_emit_object_file(AOTCompContext *comp_ctx, char *file_name)
         aot_set_last_error("emit elf to object file failed.");
         return false;
     }
+    if (comp_ctx->llvm_error) {
+        aot_set_last_error("emit elf to object file failed: llvm error.");
+        return false;
+    }
 
     return true;
 }

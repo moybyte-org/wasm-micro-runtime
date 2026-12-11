@@ -438,6 +438,13 @@ typedef struct AOTCompContext {
        second half: for each function, the largest frame it calls directly. */
     bool call_internal_directly;
 
+    /* The code generator reported an error, which the emitters return
+       instead of LLVM's default exit; call_out_of_reach when it was a
+       direct call whose target lay beyond the call's reach (Xtensa's
+       CALL8 spans +-512 KB of text) */
+    bool llvm_error;
+    bool call_out_of_reach;
+
     /* A memory access was checked against the fixed size of the module's
        memory, a constant: the AOT file says so (WASM_FEATURE_FIXED_MEMORY_BOUND) */
     bool fixed_memory_bound_used;
@@ -679,6 +686,9 @@ aot_set_cond_br_weights(AOTCompContext *comp_ctx, LLVMValueRef cond_br,
 
 bool
 aot_target_precheck_can_use_musttail(const AOTCompContext *comp_ctx);
+
+bool
+aot_call_out_of_reach(AOTCompContext *comp_ctx);
 
 bool
 aot_target_has_misaligned_access(const AOTCompContext *comp_ctx);

@@ -1963,17 +1963,50 @@ create_native_stack_avail(const AOTCompContext *comp_ctx,
     return true;
 }
 
+/* LLVM's diagnostics, printed as its default handler prints them; an error
+   is recorded for the emitters to fail on, where the default handler exits
+   the process, so that wamrc can compile again without direct calls when
+   one of them could not reach its target. */
+static void
+aot_diagnostic_handler(LLVMDiagnosticInfoRef info, void *user)
+{
+    AOTCompContext *comp_ctx = (AOTCompContext *)user;
+    LLVMDiagnosticSeverity severity = LLVMGetDiagInfoSeverity(info);
+    char *msg;
+
+    if (severity != LLVMDSError && severity != LLVMDSWarning)
+        return;
+    msg = LLVMGetDiagInfoDescription(info);
+    fprintf(stderr, "%s: %s\n", severity == LLVMDSError ? "error" : "warning",
+            msg ? msg : "");
+    if (severity == LLVMDSError) {
+        comp_ctx->llvm_error = true;
+        if (msg && strstr(msg, "call fixup value out of range"))
+            comp_ctx->call_out_of_reach = true;
+    }
+    if (msg)
+        LLVMDisposeMessage(msg);
+}
+
+bool
+aot_call_out_of_reach(AOTCompContext *comp_ctx)
+{
+    return comp_ctx->call_out_of_reach && comp_ctx->call_internal_directly;
+}
+
 /* What a direct call to function `index` calls: its body. On Xtensa the
    body is a short call from its precheck wrapper beside it, and an alias of
    it, which carries no such attribute, is what the other functions call, a
-   long call that reaches anywhere in the text. */
+   long call that reaches anywhere in the text. In indirect mode (XIP) every
+   direct call is the body's short call: PC-relative, resolved when the text
+   is assembled, where the long call's literal would be a relocation. */
 LLVMValueRef
 aot_direct_call_target(AOTCompContext *comp_ctx, uint32 index)
 {
     AOTFuncContext *callee = comp_ctx->func_ctxes[index];
     char name[48];
 
-    if (strcmp(comp_ctx->target_arch, "xtensa"))
+    if (strcmp(comp_ctx->target_arch, "xtensa") || comp_ctx->is_indirect_mode)
         return callee->func;
     if (callee->direct_call_alias)
         return callee->direct_call_alias;
@@ -2032,14 +2065,29 @@ aot_check_native_stack_for_callees(AOTCompContext *comp_ctx,
     LLVMTypeRef intptr_type = comp_ctx->pointer_size == sizeof(uint64)
                                   ? I64_TYPE
                                   : I32_TYPE;
-    LLVMValueRef idx, needp, need, cmp;
+    LLVMValueRef sizes = comp_ctx->stack_sizes, idx, needp, need, cmp;
     LLVMBasicBlockRef check_succ;
     AOTBlock *func_block = func_ctx->block_stack.block_list_head;
 
+    if (comp_ctx->is_indirect_mode) {
+        /* the text holds no data address: the instance's pointer to the
+           module's stack sizes, as the precheck wrapper reads it */
+        LLVMValueRef offset, sizes_p;
+        if (!(offset = I32_CONST(get_module_inst_extra_offset(comp_ctx)
+                                 + offsetof(AOTModuleInstanceExtra,
+                                            stack_sizes)))
+            || !(sizes_p = LLVMBuildInBoundsGEP2(comp_ctx->builder, INT8_TYPE,
+                                                 func_ctx->aot_inst, &offset,
+                                                 1, "aot_inst_stack_sizes_p"))
+            || !(sizes = LLVMBuildLoad2(comp_ctx->builder, INT32_PTR_TYPE,
+                                        sizes_p, "stack_sizes"))) {
+            aot_set_last_error("llvm build load failed.");
+            return false;
+        }
+    }
     if (!(idx = I32_CONST(comp_ctx->func_ctx_count + func_index))
-        || !(needp = LLVMBuildInBoundsGEP2(comp_ctx->builder, I32_TYPE,
-                                           comp_ctx->stack_sizes, &idx, 1,
-                                           "callee_stack_need_p"))
+        || !(needp = LLVMBuildInBoundsGEP2(comp_ctx->builder, I32_TYPE, sizes,
+                                           &idx, 1, "callee_stack_need_p"))
         || !(need = LLVMBuildLoad2(comp_ctx->builder, I32_TYPE, needp,
                                    "callee_stack_need"))) {
         aot_set_last_error("llvm build load failed.");
@@ -2895,6 +2943,10 @@ aot_create_comp_context(const AOTCompData *comp_data, aot_comp_option_t option)
         goto fail;
     }
 
+    if (!option->is_jit_mode)
+        LLVMContextSetDiagnosticHandler(comp_ctx->context,
+                                        aot_diagnostic_handler, comp_ctx);
+
     if (!(comp_ctx->builder = LLVMCreateBuilderInContext(comp_ctx->context))) {
         aot_set_last_error("create LLVM builder failed.");
         goto fail;
@@ -3405,7 +3457,7 @@ aot_create_comp_context(const AOTCompData *comp_data, aot_comp_option_t option)
         comp_ctx->call_internal_directly =
             comp_ctx->enable_stack_bound_check
             && !comp_ctx->enable_stack_estimation && !comp_ctx->is_jit_mode
-            && !comp_ctx->is_indirect_mode;
+            && !option->disable_direct_calls;
 
         if ((comp_ctx->enable_stack_bound_check
              || comp_ctx->enable_stack_estimation)

@@ -816,6 +816,7 @@ main(int argc, char *argv[])
     }
 #endif
 
+compile:
     bh_print_time("Begin to create compile context");
 
     if (!(comp_ctx = aot_create_comp_context(comp_data, &option))) {
@@ -840,12 +841,16 @@ main(int argc, char *argv[])
             break;
         case AOT_OBJECT_FILE:
             if (!aot_emit_object_file(comp_ctx, out_file_name)) {
+                if (aot_call_out_of_reach(comp_ctx))
+                    goto out_of_reach;
                 printf("%s\n", aot_get_last_error());
                 goto fail5;
             }
             break;
         case AOT_FORMAT_FILE:
             if (!aot_emit_aot_file(comp_ctx, comp_data, out_file_name)) {
+                if (aot_call_out_of_reach(comp_ctx))
+                    goto out_of_reach;
                 printf("%s\n", aot_get_last_error());
                 goto fail5;
             }
@@ -858,6 +863,16 @@ main(int argc, char *argv[])
 
     printf("Compile success, file %s was generated.\n", out_file_name);
     exit_status = EXIT_SUCCESS;
+    goto fail5;
+
+out_of_reach:
+    /* A direct call could not reach its target across the text: every call
+       goes through the function table instead */
+    printf("A direct call is out of reach of its target: compiling again "
+           "with every call through the function table\n");
+    aot_destroy_comp_context(comp_ctx);
+    option.disable_direct_calls = true;
+    goto compile;
 
 fail5:
     /* Destroy compiler context */

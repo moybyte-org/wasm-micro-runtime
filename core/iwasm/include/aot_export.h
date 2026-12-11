@@ -90,6 +90,11 @@ aot_emit_llvm_file(aot_comp_context_t comp_ctx, const char *file_name);
 bool
 aot_emit_object_file(aot_comp_context_t comp_ctx, const char *file_name);
 
+/* Whether the last emit failed for a direct call beyond the call's reach:
+   compiled again with disable_direct_calls, the module builds. */
+bool
+aot_call_out_of_reach(aot_comp_context_t comp_ctx);
+
 bool
 aot_emit_aot_file(aot_comp_context_t comp_ctx, aot_comp_data_t comp_data,
                   const char *file_name);

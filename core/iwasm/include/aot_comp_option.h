@@ -93,6 +93,9 @@ typedef struct AOTCompOption {
     const char *stack_usage_file;
     const char *llvm_passes;
     const char *builtin_intrinsics;
+    /* every wasm-to-wasm call through the module's table of functions,
+       as in indirect mode before direct calls */
+    bool disable_direct_calls;
 } AOTCompOption, *aot_comp_option_t;
 
 #ifdef __cplusplus
